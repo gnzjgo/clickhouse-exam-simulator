@@ -4,11 +4,13 @@ A local practice exam laid out like the HackerRank environment: question panel o
 numbered tabs, a ClickHouse terminal on the right, a countdown timer and a "Save & Proceed" button.
 
 ## Quick start
-    git clone <your-repo-url> exam_app
-    cd exam_app
-    docker run -d --name ch -p 8123:8123 -p 9000:9000 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
-    python3 server.py
+    git clone https://github.com/kandmgawron/clickhouse-exam-simulator.git
+    cd clickhouse-exam-simulator
+    docker run -d --name ch -p 8124:8123 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
+    CH_URL=http://localhost:8124 python3 server.py
 Then open http://localhost:8000. Your saved answers go to `answers/` and the current attempt is kept in `exam_state.json`. Both are git-ignored.
+
+Port note: ClickHouse listens on 8123 inside the container. The commands map it to 8124 on your machine because 8123 is also the default Home Assistant port. If nothing else uses 8123 you can map `-p 8123:8123` and drop `CH_URL`. The app only uses the HTTP port, so 9000 is not needed.
 
 ## Requirements
 
@@ -18,7 +20,7 @@ Then open http://localhost:8000. Your saved answers go to `answers/` and the cur
 
 ## Set up (once)
 
-    docker run -d --name ch -p 8123:8123 -p 9000:9000 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
+    docker run -d --name ch -p 8124:8123 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
 
 ## Run
 
