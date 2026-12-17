@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClickHouse exam simulator</title>
+<style>
+  :root {
+    --line: #d9dbe0;
+    --ink: #1d1f24;
+    --muted: #6b707b;
+    --bg: #ffffff;
+    --panel: #f7f8fa;
+    --accent: #2b2f36;
+    --pass: #1e7a4a;
+    --err: #b3261e;
+    --term-prompt: #2d6cdf;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--panel);
+    color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column;
+    padding-left: max(0px, env(safe-area-inset-left, 0px));
+    padding-right: max(0px, env(safe-area-inset-right, 0px));
+  }
+  header {
+    height: 52px; display: flex; align-items: center; gap: 14px;
+    padding: 0 16px; background: var(--bg); border-bottom: 1px solid var(--line);
+  }
+  .logo {
+    width: 26px; height: 26px; border-radius: 4px; background: #ffdd00;
+    display: grid; place-items: center; font-weight: 800; color: #1d1f24; font-size: 13px;
+  }
+  .timer {
+    margin-left: 4px; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 999px; padding: 4px 12px; font-variant-numeric: tabular-nums;
+  }
+  .timer.low { color: var(--err); border-color: var(--err); }
+  .spacer { flex: 1; }
+  .btn {
+    font: inherit; font-weight: 600; border: 0; border-radius: 6px;
+    padding: 8px 14px; cursor: pointer; color: #fff; background: var(--accent);
+  }
+  .btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn:focus-visible, .tab:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--term-prompt); outline-offset: 2px; }
+
+  main { flex: 1; display: flex; min-height: 0; background: var(--bg); }
+  .rail {
+    width: 52px; flex: 0 0 52px; border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 14px;
+  }
+  .rail .icon {
+    width: 30px; height: 30px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--muted); display: grid; place-items: center; font-size: 14px;
+  }
+  .section { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .tab {
+    width: 32px; height: 32px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .tab.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .tabs { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+
+  .question {
+    flex: 0 1 42%; min-width: 280px; overflow: auto;
+    padding: 22px 26px; border-right: 1px solid var(--line);
+  }
+  .question h1 { font-size: 22px; margin: 0 0 14px; font-weight: 700; }
+  .question p { margin: 0 0 12px; }
+  .question ol, .question ul { margin: 0 0 14px; padding-left: 26px; }
+  .question li { margin: 2px 0; }
+  code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; background: #eef0f3; padding: 1px 4px; border-radius: 4px; }
+
+  .terminal { flex: 1 1 58%; min-width: 0; display: flex; flex-direction: column; background: #fff; }
+  .terminal-head {
+    height: 40px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 600;
+  }
+  .log {
+    flex: 1; overflow: auto; padding: 12px 16px; min-height: 0;
+    font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #111;
+  }
+  .log .sys { color: var(--muted); white-space: pre-wrap; }
+  .log .prompt { color: var(--term-prompt); }
+  .log .divider { color: var(--muted); margin: 8px 0; border-top: 1px dashed var(--line); padding-top: 6px; }
+  .log .meta { color: var(--muted); margin: 2px 0 10px; }
+  .log .err { color: var(--err); white-space: pre-wrap; }
+  .log pre { margin: 6px 0 2px; white-space: pre; overflow-x: auto; font: inherit; }
+  .inputrow {
+    display: flex; align-items: flex-start; gap: 6px; padding: 10px 16px;
+    border-top: 1px solid var(--line); font: 13px ui-monospace, Menlo, Consolas, monospace;
+  }
+  .inputrow .p { color: var(--term-prompt); white-space: pre; padding-top: 2px; }
+  .inputrow textarea {
+    flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: #111; padding: 2px 0;
+    resize: vertical; min-height: 1.5em; max-height: 50vh; overflow-y: auto;
+    white-space: pre-wrap; overflow-wrap: anywhere; outline: none;
+  }
+  .inputrow textarea:disabled { color: var(--muted); }
+  .mode { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; cursor: pointer; }
+  .btn.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+  [hidden] { display: none !important; }
+
+  footer {
+    display: flex; align-items: center; gap: 12px; padding: 8px 16px;
+    border-top: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 13px;
+  }
+  footer .status.error { color: var(--err); }
+  footer .status.ok { color: var(--pass); }
+  footer a { color: var(--muted); cursor: pointer; text-decoration: underline; }
+
+  @media (max-width: 860px) {
+    main { flex-direction: column; }
+    .question { flex: none; border-right: 0; border-bottom: 1px solid var(--line); min-width: 0; }
+    .terminal { min-height: 60vh; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo" aria-hidden="true">CH</div>
+  <div class="timer" id="timer" aria-live="off">Connecting…</div>
+  <div class="spacer"></div>
+  <label class="mode"><input type="checkbox" id="practice"> Practice mode</label>
+  <button class="btn secondary" id="check" hidden>Check answer</button>
+  <button class="btn" id="save" disabled>Save &amp; Proceed</button>
+</header>
+
+<main>
+  <nav class="rail" aria-label="Sections">
+    <div class="icon" aria-hidden="true">☰</div>
+    <div class="section">S1</div>
+    <div class="tabs" id="tabs"></div>
+  </nav>
+
+  <section class="question" id="question" aria-live="polite">
+    <h1>Loading…</h1>
+  </section>
+
+  <section class="terminal" aria-label="Terminal">
+    <div class="terminal-head"><span>Terminal</span><span id="conn" class="sys"></span></div>
+    <div class="log" id="log"></div>
+    <div class="inputrow">
+      <span class="p" id="prompt">taskserver :) </span>
+      <textarea id="cmd" rows="1" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="SQL input" disabled></textarea>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span class="status" id="status">Type SQL and end it with a semicolon. Enter runs it.</span>
+  <span class="spacer" style="flex:1"></span>
+  <a id="reset">Reset practice data</a>
+</footer>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+const logEl = $("#log"), input = $("#cmd"), promptEl = $("#prompt");
+let state = null, current = 0, buffer = [], history = [], histIdx = 0;
+let completionNames = [];
+
+// Grow the input with its text, up to the CSS max-height; the drag handle still resizes it.
+function autoGrow() {
+  input.style.height = "auto";
+  input.style.height = input.scrollHeight + "px";
+}
+
+const KEYWORDS = ["SELECT", "FROM", "WHERE", "GROUP BY", "ORDER BY", "LIMIT", "BY", "HAVING", "JOIN",
+  "LEFT", "INNER", "ANTI", "UNION", "ALL", "DISTINCT", "AS", "AND", "OR", "NOT", "IN", "IS", "NULL",
+  "INSERT", "INTO", "VALUES", "FORMAT", "CREATE", "TABLE", "DATABASE", "VIEW", "MATERIALIZED", "TO",
+  "DICTIONARY", "ENGINE", "PARTITION", "PRIMARY", "KEY", "ORDER", "SETTINGS", "ALTER", "ADD", "DROP",
+  "MODIFY", "UPDATE", "DELETE", "PROJECTION", "INDEX", "MATERIALIZE", "EXPLAIN", "SHOW", "FINAL"];
+
+// Pure function: returns the new text and cursor position, plus candidates when ambiguous.
+function completeAt(text, pos, names) {
+  const prefix = (text.slice(0, pos).match(/[A-Za-z_][\w.]*$/) || [""])[0];
+  if (!prefix) return { text, pos, list: [] };
+  const lower = prefix.toLowerCase();
+  const hits = [...new Set([...names, ...KEYWORDS])]
+    .filter((n) => n.toLowerCase().startsWith(lower)).sort();
+  if (!hits.length) return { text, pos, list: [] };
+  const start = pos - prefix.length;
+  if (hits.length === 1) {
+    const insert = hits[0] + " ";
+    return { text: text.slice(0, start) + insert + text.slice(pos), pos: start + insert.length, list: [] };
+  }
+  let common = hits[0];
+  for (const h of hits) {
+    while (!h.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
+  }
+  if (common.length > prefix.length) {
+    return { text: text.slice(0, start) + common + text.slice(pos), pos: start + common.length, list: [] };
+  }
+  return { text, pos, list: hits };
+}
+
+async function loadCompletions() {
+  try {
+    const res = await fetch("/api/complete");
+    const data = await res.json();
+    completionNames = data.names || [];
+  } catch (e) {
+    completionNames = [];
+  }
+}
+
+async function api(path, body) {
+  const opts = body === undefined
+    ? {}
+    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const res = await fetch(path, opts);
+  return res.json();
+}
+
+function setStatus(text, kind) {
+  const el = $("#status");
+  el.textContent = text;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+function line(text, cls) {
+  const div = document.createElement("div");
+  div.className = cls || "";
+  div.textContent = text;
+  logEl.appendChild(div);
+  logEl.scrollTop = logEl.scrollHeight;
+  return div;
+}
+
+function block(text, cls) {
+  const pre = document.createElement("pre");
+  pre.className = cls || "";
+  pre.textContent = text;
+  logEl.appendChild(pre);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function renderTabs() {
+  const tabs = $("#tabs");
+  tabs.innerHTML = "";
+  state.questions.forEach((q, i) => {
+    const b = document.createElement("button");
+    b.className = "tab" + (i === current ? " active" : "");
+    b.textContent = String(q.id);
+    b.setAttribute("aria-label", q.title);
+    b.setAttribute("aria-current", i === current ? "true" : "false");
+    b.onclick = () => select(i);
+    tabs.appendChild(b);
+  });
+}
+
+function renderQuestion() {
+  const q = state.questions[current];
+  const panel = $("#question");
+  panel.innerHTML = "";
+  const h = document.createElement("h1");
+  h.textContent = q.title;
+  panel.appendChild(h);
+  for (const b of q.blocks) {
+    if (b.p) {
+      const p = document.createElement("p");
+      p.textContent = b.p;
+      panel.appendChild(p);
+    } else if (b.ol || b.ul) {
+      const list = document.createElement(b.ol ? "ol" : "ul");
+      for (const item of (b.ol || b.ul)) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        list.appendChild(li);
+      }
+      panel.appendChild(list);
+    }
+  }
+}
+
+// Each question keeps its own terminal history, so switching questions doesn't wipe it.
+const logs = {};
+
+async function select(index) {
+  const res = await api("/api/select", { index });
+  if (!res.ok) return setStatus(res.error || "Could not switch question.", "error");
+  logs[current] = logEl.innerHTML;
+  current = res.current;
+  renderTabs();
+  renderQuestion();
+  if (logs[current] === undefined) {
+    logEl.innerHTML = "";
+    line(`--- ${state.questions[current].title} ---`, "divider");
+  } else {
+    logEl.innerHTML = logs[current];
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
+function startTimer() {
+  const timer = $("#timer");
+  const tick = () => {
+    if (!state.ends_at) return;
+    const ms = state.ends_at - Date.now();
+    if (ms <= 0) {
+      timer.textContent = "Time is up";
+      timer.classList.add("low");
+      input.disabled = true;
+      $("#save").disabled = true;
+      return;
+    }
+    const totalMin = Math.floor(ms / 60000);
+    const h = Math.floor(totalMin / 60), m = totalMin % 60;
+    timer.textContent = ms < 60000
+      ? `${Math.ceil(ms / 1000)} sec`
+      : (h ? `${h} hr ${m} min` : `${m} min`);
+    timer.classList.toggle("low", ms < 5 * 60000);
+  };
+  tick();
+  setInterval(tick, 1000);
+}
+
+async function submitLine() {
+  const text = input.value;
+  input.value = "";
+  autoGrow();
+  if (!buffer.length && !text.trim()) {
+    line(promptEl.textContent.trimEnd());
+    return;
+  }
+  const continuing = buffer.length > 0;
+  line((continuing ? "    :-] " : "taskserver :) ") + text);
+  buffer.push(text);
+  if (!/;\s*$/.test(buffer.join("\n").trim())) {
+    promptEl.textContent = "    :-] ";
+    return;
+  }
+  const sql = buffer.join("\n");
+  buffer = [];
+  promptEl.textContent = "taskserver :) ";
+  history.push(sql);
+  histIdx = history.length;
+
+  input.disabled = true;
+  const res = await api("/api/query", { question: String(current + 1), sql });
+  input.disabled = false;
+  input.focus();
+  if (!res.ok) {
+    line("Received exception from server:", "err");
+    block(res.error, "err");
+    return;
+  }
+  loadCompletions();
+  for (const out of res.outputs) {
+    if (out.text) block(out.text);
+    line(out.summary, "meta");
+  }
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+input.addEventListener("input", autoGrow);
+
+input.addEventListener("keydown", (e) => {
+  const singleLine = !input.value.includes("\n");
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const pos = input.selectionStart ?? input.value.length;
+    const r = completeAt(input.value, pos, completionNames);
+    input.value = r.text;
+    input.setSelectionRange(r.pos, r.pos);
+    autoGrow();
+    if (r.list.length) line(r.list.slice(0, 40).join("   "), "meta");
+  } else if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    submitLine();
+  } else if (e.key === "ArrowUp" && history.length && singleLine) {
+    e.preventDefault();
+    histIdx = Math.max(0, histIdx - 1);
+    input.value = history[histIdx];
+    autoGrow();
+  } else if (e.key === "ArrowDown" && history.length && singleLine) {
+    e.preventDefault();
+    histIdx = Math.min(history.length, histIdx + 1);
+    input.value = histIdx < history.length ? history[histIdx] : "";
+    autoGrow();
+  }
+});
+
+$("#practice").onchange = async () => {
+  const res = await api("/api/mode", { practice: $("#practice").checked });
+  if (!res.ok) return setStatus(res.error, "error");
+  $("#check").hidden = !res.practice;
+};
+
+$("#check").onclick = async () => {
+  const qnum = String(current + 1);
+  const res = await api("/api/check", { question: qnum });
+  if (!res.ok) return setStatus(res.error, "error");
+  if (res.passed === null) {
+    line(res.messages[0], "meta");
+    return;
+  }
+  if (res.passed) {
+    line("Correct. Your tables and result match the expected output.", "sys");
+    const saved = await api("/api/save", { question: qnum });
+    if (saved.ok) setStatus(`Correct. Saved ${saved.file}.`, "ok");
+    else setStatus("Correct, but there is no query to save yet. Run the final query for this question.", "error");
+    return;
+  }
+  line("Not correct yet. Advice:", "err");
+  for (const m of res.messages) line("  - " + m, "meta");
+  setStatus("Not correct yet. Edit your SQL and check again.", "error");
+};
+
+$("#save").onclick = async () => {
+  const res = await api("/api/save", { question: String(current + 1) });
+  if (!res.ok) return setStatus(res.error, "error");
+  if (current < state.questions.length - 1) {
+    setStatus(`Saved ${res.file} at ${res.at}. Moving to the next question.`, "ok");
+    await select(current + 1);
+  } else {
+    setStatus(`Saved ${res.file} at ${res.at}. That was the last question.`, "ok");
+  }
+};
+
+$("#reset").onclick = async () => {
+  if (!window.confirm("Reset the practice tables and restart the clock? Saved answers are deleted.")) return;
+  const res = await api("/api/reset", {});
+  if (!res.ok) return setStatus(res.error, "error");
+  location.reload();
+};
+
+async function boot() {
+  loadCompletions();
+  const res = await api("/api/state");
+  if (!res.ok) {
+    $("#timer").textContent = "Not connected";
+    $("#question").innerHTML = "<h1>ClickHouse is not reachable</h1>";
+    const p = document.createElement("p");
+    p.textContent = res.error;
+    $("#question").appendChild(p);
+    setStatus(res.error, "error");
+    return;
+  }
+  state = res;
+  current = state.current;
+  $("#conn").textContent = "localhost:8123";
+  line("ClickHouse client (local practice environment)");
+  line("Connected to ClickHouse at localhost:8123. Type SQL and end it with a semicolon.", "sys");
+  renderTabs();
+  renderQuestion();
+  startTimer();
+  input.disabled = false;
+  $("#save").disabled = false;
+  $("#practice").checked = !!state.practice;
+  $("#check").hidden = !state.practice;
+  input.focus();
+  const savedNames = Object.keys(state.saved);
+  if (savedNames.length) setStatus(`Saved so far: ${savedNames.map((k) => "task" + k + ".sql").join(", ")}`, "ok");
+}
+
+boot();
+</script>
+</body>
+</html>

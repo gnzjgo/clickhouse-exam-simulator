@@ -1,0 +1,60 @@
+-- Builds the practice data in the `exam` database. Run on reset.
+-- The candidate creates their own tables alongside these.
+
+CREATE TABLE exam.orders (
+    order_id UInt64,
+    customer_id UInt32,
+    order_date Date,
+    country String,
+    product String,
+    amount Float64,
+    status String
+) ENGINE = MergeTree ORDER BY (order_date, order_id);
+
+INSERT INTO exam.orders
+SELECT
+    number + 1,
+    toUInt32(rand() % 200 + 1),
+    toDate('2025-01-01') + rand() % 365,
+    arrayElement(['UK', 'FR', 'DE', 'US', 'IN'], rand() % 5 + 1),
+    arrayElement(['laptop', 'phone', 'tablet', 'desk', 'chair', 'lamp'], rand() % 6 + 1),
+    round(rand() % 50000 / 100 + 5, 2),
+    arrayElement(['paid', 'paid', 'paid', 'shipped', 'cancelled'], rand() % 5 + 1)
+FROM numbers(5000);
+
+CREATE TABLE exam.users_raw (
+    user_id UInt32,
+    email String,
+    updated_at DateTime
+) ENGINE = MergeTree ORDER BY (user_id, updated_at);
+
+INSERT INTO exam.users_raw VALUES
+    (1, 'a@example.com', '2025-01-01 10:00:00'),
+    (1, 'a2@example.com', '2025-02-01 09:00:00'),
+    (2, 'b@example.com', '2025-01-15 12:00:00'),
+    (2, 'b@example.com', '2025-01-10 12:00:00'),
+    (3, 'c@example.com', '2025-03-03 08:00:00');
+
+CREATE TABLE exam.raw_orders (
+    order_id String,
+    order_date String,
+    amount String,
+    status String
+) ENGINE = MergeTree ORDER BY order_id;
+
+INSERT INTO exam.raw_orders VALUES
+    ('1', '2025-01-05', '19.99', 'paid'),
+    ('2', '2025-01-06', '', 'paid'),
+    ('3', '2025-02-28', '5.00', 'shipped'),
+    ('4', '2025-02-10', '100.50', 'cancelled'),
+    ('5', '2025-03-01', '7', 'paid');
+
+CREATE TABLE exam.customers (
+    customer_id UInt32,
+    name String,
+    country String
+) ENGINE = MergeTree ORDER BY customer_id;
+
+INSERT INTO exam.customers
+SELECT toUInt32(number + 1), concat('Customer ', toString(number + 1)), arrayElement(['UK', 'FR', 'DE', 'US', 'IN'], number % 5 + 1)
+FROM numbers(200);

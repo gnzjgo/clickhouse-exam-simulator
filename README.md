@@ -1,0 +1,76 @@
+# ClickHouse exam simulator
+
+A local practice exam laid out like the HackerRank environment: question panel on the left,
+numbered tabs, a ClickHouse terminal on the right, a countdown timer and a "Save & Proceed" button.
+
+## Quick start
+    git clone <your-repo-url> exam_app
+    cd exam_app
+    docker run -d --name ch -p 8123:8123 -p 9000:9000 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
+    python3 server.py
+Then open http://localhost:8000. Your saved answers go to `answers/` and the current attempt is kept in `exam_state.json`. Both are git-ignored.
+
+## Requirements
+
+- Python 3 (no packages to install)
+- Docker Desktop, running
+- A ClickHouse server in Docker
+
+## Set up (once)
+
+    docker run -d --name ch -p 8123:8123 -p 9000:9000 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
+
+## Run
+
+    docker start ch
+    python3 server.py
+
+Open http://localhost:8000.
+
+## Using the terminal
+
+- Type SQL and press Enter. A line without a trailing `;` continues onto the next line, and the query runs once it ends with `;`. Several statements on one line are fine.
+- Up and Down recall earlier queries. Multi-line queries come back as one line.
+- Tab completes database, table, column and function names, and SQL keywords. One match completes in full. Several matches complete the shared part, or list the options when nothing is shared.
+- "Save & Proceed" saves the last query you ran for that question to `answers/taskN.sql` and moves on.
+
+## Datasets and retakes
+
+Each attempt uses one of the datasets in `bank/` (currently `shop`, `clinic` and `logistics`). Each one has its own tables and a bank of 19 questions. Each attempt draws 12 of them in random order, the same as the real exam, and the data is generated again on every reset.
+
+Every question is independent. It only uses the tables that the setup provides, and it never needs a database, table, view or index created by another question. A question that changes a shared table works on its own copy instead.
+
+- "Reset practice data" starts a new attempt on a different dataset from the last one.
+- To keep one dataset, start with `EXAM_DOMAIN=clinic python3 server.py` (use `shop` or `logistics` for the others).
+
+## Practice mode
+
+Tick "Practice mode" in the header. A "Check answer" button appears. It compares your tables and your result with the expected ones and shows advice in the terminal: wrong column names, types, row counts, values or order. Pass or fail, you can edit your SQL and check again. A correct answer is saved automatically.
+
+The checks compare against the reference answers in `bank/<dataset>/reference.sql`, built fresh on each reset from the same random data, and the queries in `checks.json`. Delete `reference.sql` to keep the app exam-only; practice checks are then turned off.
+
+## Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8000` | Port for the page |
+| `CH_URL` | `http://localhost:8123` | ClickHouse HTTP endpoint |
+| `CH_BACKEND` | `http` | `http` for the Docker server; `chdb` for the embedded engine |
+| `EXAM_MINUTES` | `120` | Exam clock length |
+| `EXAM_DOMAIN` | random | Fixes the dataset: `shop`, `clinic` or `logistics` |
+
+## Loading files
+
+Each dataset has bundled files in its `data/` folder: a CSV with a header, a TSV with a header, and a Parquet file. Load them the same way as clickhouse-client, with the file name relative to that folder:
+
+    INSERT INTO exam.orders_import FROM INFILE 'orders_part1.csv' FORMAT CSVWithNames;
+    INSERT INTO exam.orders_import FROM INFILE 'orders_part2.tsv' FORMAT TabSeparatedWithNames;
+    INSERT INTO exam.orders_import FROM INFILE 'orders_part3.parquet' FORMAT Parquet;
+
+The app reads the file and sends it to ClickHouse, so the server doesn't need access to your files. Only files in the current dataset's `data/` folder can be loaded.
+
+## Not covered here
+
+- inserting from cloud storage (S3)
+
+The app doesn't grade answers. Check your results against the expected output yourself.

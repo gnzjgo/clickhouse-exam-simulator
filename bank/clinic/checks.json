@@ -1,0 +1,108 @@
+{
+  "1": [
+    "SELECT name, type FROM system.columns WHERE database = 'clinic_exam' AND table = '{sensor_table}' ORDER BY position",
+    "SELECT engine, sorting_key, primary_key, partition_key <> '' AS is_partitioned FROM system.tables WHERE database = 'clinic_exam' AND name = '{sensor_table}'"
+  ],
+  "2": [
+    {
+      "final": true,
+      "sql": "SELECT visit_id, dictGet('exam.patient_dict', 'name', patient_id) AS name FROM exam.visits ORDER BY visit_id LIMIT 3"
+    },
+    "SELECT type FROM system.dictionaries WHERE database = 'exam' AND name = 'patient_dict'"
+  ],
+  "3": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'visit_archive' ORDER BY position",
+    "SELECT count() FROM exam.visit_archive"
+  ],
+  "4": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'visit_clean' ORDER BY position",
+    "SELECT count() FROM exam.visit_clean"
+  ],
+  "5": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'patient_record' ORDER BY position",
+    "SELECT engine_full FROM system.tables WHERE database = 'exam' AND name = 'patient_record'",
+    {
+      "final": true,
+      "sql": "SELECT patient_record_id, email FROM exam.patient_record FINAL ORDER BY patient_record_id"
+    }
+  ],
+  "6": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'balances' ORDER BY position",
+    "SELECT engine_full FROM system.tables WHERE database = 'exam' AND name = 'balances'",
+    {
+      "final": true,
+      "sql": "SELECT account_id, sum(balance * sign) AS balance FROM exam.balances GROUP BY account_id ORDER BY account_id"
+    }
+  ],
+  "7": [
+    {
+      "final": true,
+      "sql": "SELECT country, count() AS visits FROM exam.visit_work GROUP BY country ORDER BY country"
+    }
+  ],
+  "8": [
+    {
+      "final": true,
+      "sql": "SELECT visit_id, treatment FROM exam.visits WHERE status = 'attended' AND cost > {min_amount} ORDER BY cost DESC LIMIT {top_n}"
+    }
+  ],
+  "9": [
+    "SELECT countIf(positionCaseInsensitive(treatment, '{needle}') > 0) AS la_products FROM exam.visits",
+    {
+      "final": true,
+      "sql": "SELECT toStartOfInterval(toDateTime(visit_date), INTERVAL 1 WEEK) AS week, count() FROM exam.visits GROUP BY week ORDER BY week LIMIT 3"
+    }
+  ],
+  "10": [
+    {
+      "final": true,
+      "sql": "SELECT quantile({quantile})(cost) AS p90, uniqExact(patient_id) AS patients, min(cost), max(cost), round(avg(cost), 2) FROM exam.visits"
+    }
+  ],
+  "11": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'big_visit' ORDER BY position",
+    "SELECT count() FROM exam.big_visit"
+  ],
+  "12": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'treatment_stats' ORDER BY position",
+    {
+      "final": true,
+      "sql": "SELECT treatment, uniqMerge(patients) AS patients, round(sumMerge(revenue), 2) AS revenue FROM exam.treatment_stats GROUP BY treatment ORDER BY treatment"
+    }
+  ],
+  "13": [
+    "SELECT name FROM system.projections WHERE database = 'exam' AND table = 'orders_by_customer' ORDER BY name",
+    {
+      "final": true,
+      "sql": "SELECT count() FROM exam.orders_by_customer WHERE patient_id = {cust_id}"
+    }
+  ],
+  "14": [
+    "SELECT name, type FROM system.data_skipping_indices WHERE database = 'exam' AND table = 'orders_indexed' ORDER BY name"
+  ],
+  "15": [
+    {
+      "final": true,
+      "sql": "SELECT country, treatment, sum(cost) AS revenue FROM exam.visits WHERE status != 'no_show' GROUP BY country, treatment ORDER BY country, revenue DESC LIMIT {per_group} BY country"
+    }
+  ],
+  "16": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'daily_revenue' ORDER BY position",
+    {
+      "final": true,
+      "sql": "SELECT round(sum(revenue), 2) AS total FROM exam.daily_revenue"
+    }
+  ],
+  "17": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'visits_import_csv' ORDER BY position",
+    "SELECT count() FROM exam.visits_import_csv"
+  ],
+  "18": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'visits_import_tsv' ORDER BY position",
+    "SELECT count() FROM exam.visits_import_tsv"
+  ],
+  "19": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'visits_import_parquet' ORDER BY position",
+    "SELECT count() FROM exam.visits_import_parquet"
+  ]
+}

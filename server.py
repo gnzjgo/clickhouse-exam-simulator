@@ -1,0 +1,608 @@
+#!/usr/bin/env python3
+"""ClickHouse exam simulator, laid out like the HackerRank environment:
+questions on the left, a ClickHouse terminal on the right, a countdown and Save & Proceed.
+
+    python3 server.py        then open http://localhost:8000
+
+Needs the ClickHouse server from the Docker container on localhost:8123.
+Standard library only.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import random
+import re
+import shutil
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BANK = HERE / "bank"
+DOMAINS = sorted(p.name for p in BANK.iterdir() if (p / "questions.json").exists())
+
+
+def load_params(domain: str) -> dict:
+    path = BANK / domain / "params.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def pick_params(domain: str) -> dict:
+    """Choose one value per parameter for this attempt, so the questions change between retakes."""
+    return {name: random.choice(values) for name, values in load_params(domain).items()}
+
+
+def subst(text: str, params: dict) -> str:
+    for name, value in params.items():
+        text = text.replace("{" + name + "}", str(value))
+    return text
+
+
+EXAM_QUESTIONS = 12
+
+
+def bank_questions(domain: str, params: dict) -> list:
+    return json.loads(subst((BANK / domain / "questions.json").read_text(), params))
+
+
+def pick_order(domain: str) -> list:
+    """Choose which bank questions appear in this exam, and in what order."""
+    ids = [q["id"] for q in bank_questions(domain, {})]
+    return random.sample(ids, min(EXAM_QUESTIONS, len(ids)))
+
+
+def exam_questions(state: dict) -> list:
+    """The questions for this attempt, numbered 1..N in the chosen order.
+    Each keeps 'src', the bank question it came from, which the checks use."""
+    by_id = {q["id"]: q for q in bank_questions(state["domain"], state["params"])}
+    exam = []
+    for number, src in enumerate(state["order"], start=1):
+        q = dict(by_id[src])
+        q.update({"id": number, "title": f"Question {number}", "src": src})
+        exam.append(q)
+    return exam
+ANSWERS = HERE / "answers"
+STATE_FILE = HERE / "exam_state.json"
+INDEX_FILE = HERE / "index.html"
+PORT = int(os.environ.get("PORT", "8000"))
+CH_URL = os.environ.get("CH_URL", "http://localhost:8123")
+EXAM_MINUTES = int(os.environ.get("EXAM_MINUTES", "120"))
+BACKEND = os.environ.get("CH_BACKEND", "http")
+
+LOCK = threading.Lock()  # one ClickHouse call at a time keeps the embedded engine safe
+
+
+class ChError(Exception):
+    """ClickHouse rejected the SQL."""
+
+
+class ConnError(Exception):
+    """The ClickHouse server can't be reached."""
+
+
+# ---------------------------------------------------------------- SQL text
+
+def code_of(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"--[^\n]*", "", text).strip()
+
+
+def split_statements(text: str) -> list[str]:
+    statements, buf, quote, i = [], [], None, 0
+
+    def keep(piece: str) -> None:
+        piece = piece.strip()
+        if code_of(piece):
+            statements.append(piece)
+
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            buf.append(ch)
+            if ch == "\\" and i + 1 < len(text):
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in "'\"`":
+            quote = ch
+            buf.append(ch)
+        elif text.startswith("--", i):
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+            buf.append(text[i:end])
+            i = end
+            continue
+        elif ch == ";":
+            keep("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    keep("".join(buf))
+    return statements
+
+
+RESULT_KEYWORDS = re.compile(r"\s*\(*\s*(SELECT|WITH|SHOW|DESCRIBE|DESC|EXPLAIN|VALUES)\b", re.I)
+
+
+def returns_rows(statement: str) -> bool:
+    return bool(RESULT_KEYWORDS.match(code_of(statement)))
+
+
+# ---------------------------------------------------------------- backends
+
+class HttpCH:
+    def run(self, sql: str, fmt: str | None) -> str:
+        body = sql + (f"\nFORMAT {fmt}" if fmt else "")
+        req = urllib.request.Request(CH_URL.rstrip("/") + "/", data=body.encode("utf-8"), method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                return resp.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            message = e.read().decode("utf-8", "replace").strip()
+            raise ChError(message.splitlines()[0] if message else f"HTTP {e.code}")
+        except urllib.error.URLError as e:
+            raise ConnError(str(e.reason))
+
+
+    def insert_bytes(self, table: str, fmt: str, data: bytes) -> None:
+        query = urllib.parse.quote(f"INSERT INTO {table} FORMAT {fmt}")
+        req = urllib.request.Request(CH_URL.rstrip("/") + "/?query=" + query, data=data, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=300):
+                return
+        except urllib.error.HTTPError as e:
+            message = e.read().decode("utf-8", "replace").strip()
+            raise ChError(message.splitlines()[0] if message else f"HTTP {e.code}")
+        except urllib.error.URLError as e:
+            raise ConnError(str(e.reason))
+
+
+class ChdbCH:
+    """Embedded ClickHouse, used to test this app without Docker."""
+
+    def __init__(self):
+        import chdb.session as chdb_session  # type: ignore
+        self.session = chdb_session.Session(str(HERE / "chdb_data"))
+
+    def insert_file(self, table: str, fmt: str, path: str) -> None:
+        self.run(f"INSERT INTO {table} SELECT * FROM file('{path}', '{fmt}')", None)
+
+    def run(self, sql: str, fmt: str | None) -> str:
+        try:
+            if fmt:
+                return str(self.session.query(sql, fmt))
+            self.session.query(sql)
+            return ""
+        except Exception as e:
+            raise ChError(str(e).strip().splitlines()[0])
+
+
+_backend = None
+
+
+def backend():
+    global _backend
+    if _backend is None:
+        _backend = ChdbCH() if BACKEND == "chdb" else HttpCH()
+    return _backend
+
+
+
+def completion_names() -> list[str]:
+    """Names offered by Tab completion: databases, tables, columns and functions.
+    Aggregate combinators (-If, -State, -Merge) are added to each aggregate function."""
+    system = "('system', 'INFORMATION_SCHEMA', 'information_schema')"
+    names: set[str] = set()
+    for line in backend().run("SELECT name FROM system.databases", "TabSeparated").splitlines():
+        names.add(line.strip())
+    for line in backend().run("SELECT name, is_aggregate FROM system.functions", "TabSeparated").splitlines():
+        name, _, aggregate = line.partition("\t")
+        names.add(name.strip())
+        if aggregate.strip() == "1":
+            names.update(name.strip() + suffix for suffix in ("If", "State", "Merge"))
+    for line in backend().run(
+            f"SELECT concat(database, '.', name) FROM system.tables WHERE database NOT IN {system} "
+            f"UNION ALL SELECT name FROM system.tables WHERE database NOT IN {system} "
+            f"UNION ALL SELECT name FROM system.columns WHERE database NOT IN {system}",
+            "TabSeparated").splitlines():
+        names.add(line.strip())
+    return sorted(n for n in names if n)
+
+
+# clickhouse-client syntax: INSERT INTO t FROM INFILE 'file' FORMAT csv
+INFILE_RE = re.compile(
+    r"^\s*INSERT\s+INTO\s+(?P<table>[\w.]+)\s+FROM\s+INFILE\s+'(?P<file>[^']+)'\s+FORMAT\s+(?P<fmt>\w+)\s*$",
+    re.I | re.S)
+
+
+def insert_from_file(domain: str, table: str, file_name: str, fmt: str) -> None:
+    """Read a bundled file from this dataset's data folder and insert it, as clickhouse-client would."""
+    data_dir = (BANK / domain / "data").resolve()
+    path = (data_dir / file_name).resolve()
+    if path.parent != data_dir or not path.is_file():
+        raise ChError(f"Code: 107. Cannot open file '{file_name}'. Bundled files for this dataset: "
+                      + ", ".join(sorted(p.name for p in data_dir.iterdir())))
+    backend_ = backend()
+    if isinstance(backend_, ChdbCH):
+        backend_.insert_file(table, fmt, str(path))
+    else:
+        backend_.insert_bytes(table, fmt, path.read_bytes())
+
+
+def execute(sql: str, domain: str | None = None) -> dict:
+    """Run every statement like clickhouse-client does: one output per statement."""
+    outputs = []
+    for statement in split_statements(sql):
+        started = time.perf_counter()
+        infile = INFILE_RE.match(statement.strip().rstrip(";"))
+        if infile:
+            insert_from_file(domain or "shop", infile["table"], infile["file"], infile["fmt"])
+            elapsed = time.perf_counter() - started
+            outputs.append({"text": "", "summary": f"Ok. Elapsed: {elapsed:.3f} sec."})
+            continue
+        if returns_rows(statement):
+            text = backend().run(statement, "PrettyCompact")
+            # The JSON form reports the exact row count; the table form doesn't reliably.
+            rows = json.loads(backend().run(statement, "JSONCompact")).get("rows", 0)
+            elapsed = time.perf_counter() - started
+            outputs.append({"text": text.rstrip("\n"),
+                            "summary": f"{rows} row{'' if rows == 1 else 's'} in set. Elapsed: {elapsed:.3f} sec."})
+        else:
+            backend().run(statement, None)
+            elapsed = time.perf_counter() - started
+            outputs.append({"text": "", "summary": f"Ok. Elapsed: {elapsed:.3f} sec."})
+    return {"ok": True, "outputs": outputs}
+
+
+# ---------------------------------------------------------------- practice data
+
+def pick_domain(avoid: str | None = None) -> str:
+    """EXAM_DOMAIN fixes the dataset; otherwise pick one at random, avoiding the last one."""
+    forced = os.environ.get("EXAM_DOMAIN")
+    if forced:
+        if forced not in DOMAINS:
+            raise SystemExit(f"EXAM_DOMAIN must be one of: {', '.join(DOMAINS)}")
+        return forced
+    choices = [d for d in DOMAINS if d != avoid] or DOMAINS
+    return random.choice(choices)
+
+
+def to_ref(sql: str) -> str:
+    """Point a statement at the reference copy of the dataset (exam -> exam_ref)."""
+    sql = re.sub(r"\bexam\.", "exam_ref.", sql)
+    sql = re.sub(r"'exam'", "'exam_ref'", sql)
+    return re.sub(r"\b(shop_exam|clinic_exam|logistics_exam)\b", r"\1_ref", sql)
+
+
+def reset_environment(domain: str, params: dict) -> None:
+    """Rebuild the candidate's database from setup.sql, then a reference copy with the same data."""
+    for db in ["exam", "exam_ref", "shop_exam", "shop_exam_ref", "clinic_exam", "clinic_exam_ref",
+               "logistics_exam", "logistics_exam_ref"]:
+        backend().run(f"DROP DATABASE IF EXISTS {db}", None)
+    backend().run("CREATE DATABASE exam", None)
+    for statement in split_statements((BANK / domain / "setup.sql").read_text()):
+        backend().run(statement, None)
+    backend().run("CREATE DATABASE exam_ref", None)
+    for table in backend().run("SELECT name FROM system.tables WHERE database = 'exam' ORDER BY name",
+                               "TabSeparated").split():
+        backend().run(f"CREATE TABLE exam_ref.{table} AS exam.{table}", None)
+        backend().run(f"INSERT INTO exam_ref.{table} SELECT * FROM exam.{table}", None)
+    reference = BANK / domain / "reference.sql"
+    if reference.exists():
+        for statement in split_statements(subst(reference.read_text(), params)):
+            execute(to_ref(statement), domain)
+
+
+# ---------------------------------------------------------------- practice checks
+
+def load_checks(domain: str, params: dict) -> dict:
+    path = BANK / domain / "checks.json"
+    return json.loads(subst(path.read_text(), params)) if path.exists() else {}
+
+
+def run_json(sql: str) -> dict:
+    return json.loads(backend().run(sql, "JSONCompact"))
+
+
+def normalise(value):
+    return round(value, 4) if isinstance(value, float) else value
+
+
+def compare_results(cand: dict, ref: dict, ref_sql: str) -> list[str]:
+    """Return advice for the candidate's result. An empty list means the result matches."""
+    cand_names = [c["name"] for c in cand["meta"]]
+    ref_names = [c["name"] for c in ref["meta"]]
+    cand_types = [c["type"] for c in cand["meta"]]
+    ref_types = [c["type"] for c in ref["meta"]]
+    if len(cand_names) != len(ref_names):
+        return [f"Your result has {len(cand_names)} columns; the question asks for {len(ref_names)}."]
+    if cand_names != ref_names:
+        return ["Column names don't match what the question asks for. Check the AS aliases and the column order."]
+    if cand_types != ref_types:
+        wrong = [n for n, c, r in zip(cand_names, cand_types, ref_types) if c != r]
+        return [f"Column {', '.join(wrong)} has the wrong data type. Check the types in your CREATE TABLE."]
+    if cand_names == ["name", "type"] and not cand["data"]:
+        return ["The table wasn't found. Check the database and table names in the question."]
+    if len(cand["data"]) != len(ref["data"]):
+        return [f"Your query returns {len(cand['data'])} rows; the question asks for {len(ref['data'])}."]
+    if cand_names == ["name", "type"]:
+        # Schema check: each row is (column name, data type).
+        cand_cols = {row[0]: row[1] for row in cand["data"]}
+        ref_cols = {row[0]: row[1] for row in ref["data"]}
+        missing = [n for n in ref_cols if n not in cand_cols]
+        extra = [n for n in cand_cols if n not in ref_cols]
+        wrong = [n for n in ref_cols if n in cand_cols and cand_cols[n] != ref_cols[n]]
+        advice = []
+        if missing:
+            advice.append(f"Missing column(s): {', '.join(missing)}.")
+        if extra:
+            advice.append(f"Unexpected column(s): {', '.join(extra)}.")
+        if wrong:
+            advice.append(f"Column(s) with the wrong data type: {', '.join(wrong)}. Check the types in your CREATE TABLE.")
+        if not advice and [r[0] for r in cand["data"]] != [r[0] for r in ref["data"]]:
+            advice.append("The columns are in a different order from the question. Check the column order in your CREATE TABLE.")
+        return advice
+    cand_rows = [[normalise(v) for v in row] for row in cand["data"]]
+    ref_rows = [[normalise(v) for v in row] for row in ref["data"]]
+    ordered = "ORDER BY" in ref_sql.upper()
+    if ordered:
+        key_fn = lambda row: json.dumps(row, sort_keys=True, default=str)
+        if cand_rows != ref_rows and sorted(map(key_fn, cand_rows)) == sorted(map(key_fn, ref_rows)):
+            return ["Same rows, wrong order. Check the ORDER BY columns and their direction (ASC or DESC)."]
+        for i, (c, r) in enumerate(zip(cand_rows, ref_rows)):
+            if c != r:
+                j = next(k for k, (x, y) in enumerate(zip(c, r)) if x != y)
+                return [f"Values differ from row {i + 1}, column {cand_names[j]}. Check the logic for that column."]
+        return []
+    key = lambda row: json.dumps(row, sort_keys=True, default=str)
+    if sorted(map(key, cand_rows)) == sorted(map(key, ref_rows)):
+        return []
+    if len(cand_names) == 1 and len(cand_rows) == 1:
+        return ["The number is wrong. Check the filter, the aggregate and the table it reads from."]
+    return ["The values are not right. Check the filters, GROUP BY and the expressions for each column."]
+
+
+def check_label(sql: str) -> str:
+    """Name a check in plain words, for the advice shown to the candidate."""
+    if "system.columns" in sql:
+        return "Column names and types"
+    if "system.tables" in sql:
+        return "Table engine and keys"
+    if "system.projections" in sql:
+        return "Projection"
+    if "system.data_skipping_indices" in sql:
+        return "Skip indexes"
+    if "system.dictionaries" in sql:
+        return "Dictionary"
+    if "count()" in sql:
+        return "Row count"
+    return "Query result"
+
+
+def last_query(statements_text: str) -> str | None:
+    """The last statement in a saved query that returns rows, without its trailing semicolon."""
+    rows = [st for st in split_statements(statements_text) if returns_rows(st)]
+    return rows[-1].strip().rstrip(";") if rows else None
+
+
+def check_question(domain: str, question: str, params: dict, last_sql: dict) -> dict:
+    if not (BANK / domain / "reference.sql").exists():
+        return {"ok": True, "passed": None, "messages": ["Practice checks aren't available for this dataset."]}
+    entries = load_checks(domain, params).get(question, [])
+    if not entries:
+        return {"ok": True, "passed": None,
+                "messages": ["No automatic check for this question. Compare your result with the question yourself."]}
+    for entry in entries:
+        if isinstance(entry, dict):
+            # A final query: compare the candidate's own last query for this question.
+            ref_sql = entry["sql"]
+            cand_sql = last_query(last_sql.get(question, ""))
+            if cand_sql is None:
+                return {"ok": True, "passed": False,
+                        "messages": ["Run your final query for this question first, then check again."]}
+        else:
+            ref_sql = cand_sql = entry
+        try:
+            cand = run_json(cand_sql)
+        except ChError as e:
+            return {"ok": True, "passed": False, "messages": [f"Your query failed: {e}"]}
+        ref = run_json(to_ref(ref_sql))
+        advice = compare_results(cand, ref, ref_sql)
+        if advice:
+            label = check_label(ref_sql)
+            return {"ok": True, "passed": False,
+                    "messages": [f"{label}: doesn't match the expected result."] + advice}
+    return {"ok": True, "passed": True, "messages": ["All checks pass."]}
+
+
+def ensure_environment(state: dict) -> None:
+    exists = backend().run("SELECT count() FROM system.databases WHERE name = 'exam'", "TabSeparated")
+    if state.get("domain") not in DOMAINS or "params" not in state or "order" not in state or exists.strip() == "0":
+        state["domain"] = pick_domain(avoid=state.get("domain"))
+        state["params"] = pick_params(state["domain"])
+        state["order"] = pick_order(state["domain"])
+        reset_environment(state["domain"], state["params"])
+        save_state(state)
+
+
+# ---------------------------------------------------------------- exam state
+
+def load_state() -> dict:
+    if STATE_FILE.exists():
+        try:
+            return json.loads(STATE_FILE.read_text())
+        except json.JSONDecodeError:
+            pass
+    return {"started": None, "current": 0, "last_sql": {}, "saved": {}, "domain": None, "params": None, "order": None, "practice": False}
+
+
+def save_state(state: dict) -> None:
+    STATE_FILE.write_text(json.dumps(state, indent=2))
+
+
+def ends_at_ms(state: dict) -> int | None:
+    if not state["started"]:
+        return None
+    started = dt.datetime.fromisoformat(state["started"])
+    return int((started + dt.timedelta(minutes=EXAM_MINUTES)).timestamp() * 1000)
+
+
+def question_file(q: dict) -> str:
+    return q.get("file") or f"task{q['id']}.sql"
+
+
+def clear_answers() -> None:
+    if ANSWERS.exists():
+        shutil.rmtree(ANSWERS)
+    ANSWERS.mkdir(exist_ok=True)
+
+
+# ---------------------------------------------------------------- HTTP
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ExamSim/1.0"
+
+    def log_message(self, fmt, *args):  # keep the terminal quiet
+        return
+
+    def _json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(length) or b"{}")
+
+    def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            body = INDEX_FILE.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/api/complete":
+            with LOCK:
+                try:
+                    return self._json(200, {"ok": True, "names": completion_names()})
+                except (ConnError, ChError):
+                    return self._json(200, {"ok": True, "names": []})
+        if self.path == "/api/state":
+            with LOCK:
+                state = load_state()
+                if state["started"] is None:
+                    state["started"] = dt.datetime.now().replace(microsecond=0).isoformat()
+                    save_state(state)
+                try:
+                    ensure_environment(state)
+                except ConnError:
+                    return self._json(503, {"ok": False, "error": "ClickHouse is not reachable on localhost:8123. Start the Docker container with: docker start ch"})
+                except ChError as e:
+                    return self._json(500, {"ok": False, "error": str(e)})
+            return self._json(200, {
+                "ok": True, "questions": [{k: v for k, v in q.items() if k != "src"} for q in exam_questions(state)], "current": state["current"],
+                "practice": state.get("practice", False),
+                "ends_at": ends_at_ms(state), "minutes": EXAM_MINUTES,
+                "saved": state["saved"], "last_sql": state["last_sql"],
+            })
+        self._json(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self):
+        try:
+            body = self._body()
+        except json.JSONDecodeError:
+            return self._json(400, {"ok": False, "error": "bad JSON"})
+        with LOCK:
+            state = load_state()
+            if self.path == "/api/query":
+                sql = (body.get("sql") or "").strip()
+                question = str(body.get("question", state["current"] + 1))
+                if not code_of(sql):
+                    return self._json(200, {"ok": True, "outputs": []})
+                state["last_sql"][question] = sql
+                save_state(state)
+                try:
+                    return self._json(200, execute(sql, state["domain"]))
+                except ConnError:
+                    return self._json(503, {"ok": False, "error": "ClickHouse is not reachable on localhost:8123."})
+                except ChError as e:
+                    return self._json(200, {"ok": False, "error": str(e)})
+            if self.path == "/api/mode":
+                state["practice"] = bool(body.get("practice"))
+                save_state(state)
+                return self._json(200, {"ok": True, "practice": state["practice"]})
+            if self.path == "/api/check":
+                try:
+                    number = str(body.get("question"))
+                    src = str(state["order"][int(number) - 1])
+                    return self._json(200, check_question(state["domain"], src, state["params"],
+                                                          {src: state["last_sql"].get(number, "")}))
+                except ConnError:
+                    return self._json(503, {"ok": False, "error": "ClickHouse is not reachable on localhost:8123."})
+                except ChError as e:
+                    return self._json(200, {"ok": False, "error": str(e)})
+            if self.path == "/api/select":
+                index = int(body.get("index", 0))
+                state["current"] = max(0, min(index, len(state["order"]) - 1))
+                save_state(state)
+                return self._json(200, {"ok": True, "current": state["current"]})
+            if self.path == "/api/save":
+                question = str(body.get("question"))
+                sql = state["last_sql"].get(question, "")
+                q = next((x for x in exam_questions(state) if str(x["id"]) == question), None)
+                if q is None:
+                    return self._json(404, {"ok": False, "error": "no such question"})
+                if not code_of(sql):
+                    return self._json(400, {"ok": False, "error": "Run a query for this question first."})
+                ANSWERS.mkdir(exist_ok=True)
+                path = ANSWERS / question_file(q)
+                path.write_text(sql.rstrip() + "\n")
+                state["saved"][question] = dt.datetime.now().strftime("%H:%M:%S")
+                save_state(state)
+                return self._json(200, {"ok": True, "file": str(path.relative_to(HERE)), "at": state["saved"][question]})
+            if self.path == "/api/reset":
+                try:
+                    domain = pick_domain(avoid=state.get("domain"))
+                    params = pick_params(domain)
+                    order = pick_order(domain)
+                    reset_environment(domain, params)
+                except ConnError:
+                    return self._json(503, {"ok": False, "error": "ClickHouse is not reachable on localhost:8123."})
+                except ChError as e:
+                    return self._json(500, {"ok": False, "error": str(e)})
+                clear_answers()
+                save_state({"started": None, "current": 0, "last_sql": {}, "saved": {}, "domain": domain,
+                            "params": params, "order": order, "practice": state.get("practice", False)})
+                return self._json(200, {"ok": True})
+        self._json(404, {"ok": False, "error": "not found"})
+
+
+def main() -> int:
+    ANSWERS.mkdir(exist_ok=True)
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print(f"Exam simulator running at http://localhost:{PORT}")
+    print("Stop it with Ctrl+C. ClickHouse must be running on", CH_URL)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

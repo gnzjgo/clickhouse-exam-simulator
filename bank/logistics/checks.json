@@ -1,0 +1,108 @@
+{
+  "1": [
+    "SELECT name, type FROM system.columns WHERE database = 'logistics_exam' AND table = '{sensor_table}' ORDER BY position",
+    "SELECT engine, sorting_key, primary_key, partition_key <> '' AS is_partitioned FROM system.tables WHERE database = 'logistics_exam' AND name = '{sensor_table}'"
+  ],
+  "2": [
+    {
+      "final": true,
+      "sql": "SELECT delivery_id, dictGet('exam.depot_dict', 'name', depot_id) AS name FROM exam.deliveries ORDER BY delivery_id LIMIT 3"
+    },
+    "SELECT type FROM system.dictionaries WHERE database = 'exam' AND name = 'depot_dict'"
+  ],
+  "3": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'delivery_archive' ORDER BY position",
+    "SELECT count() FROM exam.delivery_archive"
+  ],
+  "4": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'delivery_clean' ORDER BY position",
+    "SELECT count() FROM exam.delivery_clean"
+  ],
+  "5": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'courier' ORDER BY position",
+    "SELECT engine_full FROM system.tables WHERE database = 'exam' AND name = 'courier'",
+    {
+      "final": true,
+      "sql": "SELECT courier_id, email FROM exam.courier FINAL ORDER BY courier_id"
+    }
+  ],
+  "6": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'balances' ORDER BY position",
+    "SELECT engine_full FROM system.tables WHERE database = 'exam' AND name = 'balances'",
+    {
+      "final": true,
+      "sql": "SELECT account_id, sum(balance * sign) AS balance FROM exam.balances GROUP BY account_id ORDER BY account_id"
+    }
+  ],
+  "7": [
+    {
+      "final": true,
+      "sql": "SELECT country, count() AS deliveries FROM exam.delivery_work GROUP BY country ORDER BY country"
+    }
+  ],
+  "8": [
+    {
+      "final": true,
+      "sql": "SELECT delivery_id, service FROM exam.deliveries WHERE status = 'delivered' AND fee > {min_amount} ORDER BY fee DESC LIMIT {top_n}"
+    }
+  ],
+  "9": [
+    "SELECT countIf(positionCaseInsensitive(service, '{needle}') > 0) AS la_products FROM exam.deliveries",
+    {
+      "final": true,
+      "sql": "SELECT toStartOfInterval(toDateTime(delivery_date), INTERVAL 1 WEEK) AS week, count() FROM exam.deliveries GROUP BY week ORDER BY week LIMIT 3"
+    }
+  ],
+  "10": [
+    {
+      "final": true,
+      "sql": "SELECT quantile({quantile})(fee) AS p90, uniqExact(depot_id) AS depots, min(fee), max(fee), round(avg(fee), 2) FROM exam.deliveries"
+    }
+  ],
+  "11": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'big_delivery' ORDER BY position",
+    "SELECT count() FROM exam.big_delivery"
+  ],
+  "12": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'service_stats' ORDER BY position",
+    {
+      "final": true,
+      "sql": "SELECT service, uniqMerge(depots) AS depots, round(sumMerge(revenue), 2) AS revenue FROM exam.service_stats GROUP BY service ORDER BY service"
+    }
+  ],
+  "13": [
+    "SELECT name FROM system.projections WHERE database = 'exam' AND table = 'orders_by_customer' ORDER BY name",
+    {
+      "final": true,
+      "sql": "SELECT count() FROM exam.orders_by_customer WHERE depot_id = {cust_id}"
+    }
+  ],
+  "14": [
+    "SELECT name, type FROM system.data_skipping_indices WHERE database = 'exam' AND table = 'orders_indexed' ORDER BY name"
+  ],
+  "15": [
+    {
+      "final": true,
+      "sql": "SELECT country, service, sum(fee) AS revenue FROM exam.deliveries WHERE status != 'failed' GROUP BY country, service ORDER BY country, revenue DESC LIMIT {per_group} BY country"
+    }
+  ],
+  "16": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'daily_revenue' ORDER BY position",
+    {
+      "final": true,
+      "sql": "SELECT round(sum(revenue), 2) AS total FROM exam.daily_revenue"
+    }
+  ],
+  "17": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'deliveries_import_csv' ORDER BY position",
+    "SELECT count() FROM exam.deliveries_import_csv"
+  ],
+  "18": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'deliveries_import_tsv' ORDER BY position",
+    "SELECT count() FROM exam.deliveries_import_tsv"
+  ],
+  "19": [
+    "SELECT name, type FROM system.columns WHERE database = 'exam' AND table = 'deliveries_import_parquet' ORDER BY position",
+    "SELECT count() FROM exam.deliveries_import_parquet"
+  ]
+}

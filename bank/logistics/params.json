@@ -1,0 +1,51 @@
+{
+  "sensor_table": [
+    "sensor_readings",
+    "device_readings",
+    "meter_readings"
+  ],
+  "cutoff": [
+    "2025-04-01",
+    "2025-07-01",
+    "2025-10-01"
+  ],
+  "top_n": [
+    3,
+    5,
+    7
+  ],
+  "min_amount": [
+    80,
+    100,
+    150
+  ],
+  "needle": [
+    "la",
+    "ph",
+    "es"
+  ],
+  "quantile": [
+    "0.5",
+    "0.75",
+    "0.9"
+  ],
+  "big_amount": [
+    200,
+    300,
+    400
+  ],
+  "cust_id": [
+    3,
+    7,
+    12
+  ],
+  "idx_amount": [
+    350,
+    400,
+    450
+  ],
+  "per_group": [
+    2,
+    3
+  ]
+}
