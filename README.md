@@ -6,11 +6,11 @@ numbered tabs, a ClickHouse terminal on the right, a countdown timer and a "Save
 ## Quick start
     git clone https://github.com/kandmgawron/clickhouse-exam-simulator.git
     cd clickhouse-exam-simulator
-    docker run -d --name ch -p 8124:8123 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
-    CH_URL=http://localhost:8124 python3 server.py
+    docker run -d --name ch -p 8123:8123 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
+    python3 server.py
 Then open http://localhost:8000. Your saved answers go to `answers/` and the current attempt is kept in `exam_state.json`. Both are git-ignored.
 
-Port note: ClickHouse listens on 8123 inside the container. The commands map it to 8124 on your machine because 8123 is also the default Home Assistant port. If nothing else uses 8123 you can map `-p 8123:8123` and drop `CH_URL`. The app only uses the HTTP port, so 9000 is not needed.
+Port note: this uses port 8123 on your machine. If something else already uses it, map a different port (for example `-p 8124:8123`) and start the app with `CH_URL=http://localhost:8124 python3 server.py`.
 
 ## Requirements
 
@@ -20,7 +20,7 @@ Port note: ClickHouse listens on 8123 inside the container. The commands map it 
 
 ## Set up (once)
 
-    docker run -d --name ch -p 8124:8123 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
+    docker run -d --name ch -p 8123:8123 -e CLICKHOUSE_SKIP_USER_SETUP=1 clickhouse/clickhouse-server
 
 ## Run
 
@@ -62,12 +62,13 @@ The checks compare against the reference answers in `bank/<dataset>/reference.sq
 | `EXAM_DOMAIN` | random | Fixes the dataset: `shop`, `clinic` or `logistics` |
 
 ## Loading files
+This is not a setup step. Nothing needs loading before you start. Loading files is an exam topic: questions 17 to 19 of each dataset's bank ask you to create a table and load one of the bundled files into it. The examples below show the syntax those questions use.
 
 Each dataset has bundled files in its `data/` folder: a CSV with a header, a TSV with a header, and a Parquet file. Load them the same way as clickhouse-client, with the file name relative to that folder:
 
-    INSERT INTO exam.orders_import FROM INFILE 'orders_part1.csv' FORMAT CSVWithNames;
-    INSERT INTO exam.orders_import FROM INFILE 'orders_part2.tsv' FORMAT TabSeparatedWithNames;
-    INSERT INTO exam.orders_import FROM INFILE 'orders_part3.parquet' FORMAT Parquet;
+    INSERT INTO exam.orders_import_csv FROM INFILE 'orders_part1.csv' FORMAT CSVWithNames;
+    INSERT INTO exam.orders_import_tsv FROM INFILE 'orders_part2.tsv' FORMAT TabSeparatedWithNames;
+    INSERT INTO exam.orders_import_parquet FROM INFILE 'orders_part3.parquet' FORMAT Parquet;
 
 The app reads the file and sends it to ClickHouse, so the server doesn't need access to your files. Only files in the current dataset's `data/` folder can be loaded.
 
