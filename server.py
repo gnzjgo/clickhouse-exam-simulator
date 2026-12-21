@@ -363,6 +363,12 @@ def compare_results(cand: dict, ref: dict, ref_sql: str) -> list[str]:
         return ["The table wasn't found. Check the database and table names in the question."]
     if len(cand["data"]) != len(ref["data"]):
         return [f"Your query returns {len(cand['data'])} rows; the question asks for {len(ref['data'])}."]
+    if cand_names == ["engine", "sorting_key", "engine_args"] and ref["data"]:
+        # Engine check: one row of (engine, ORDER BY key, engine with its parameters).
+        labels = {"engine": "the table engine", "sorting_key": "the ORDER BY key",
+                  "engine_args": "the engine parameters (for example the version or sign column)"}
+        wrong = [labels[n] for n, c, r in zip(cand_names, cand["data"][0], ref["data"][0]) if c != r]
+        return [f"Check {', '.join(wrong)}."] if wrong else []
     if cand_names == ["name", "type"]:
         # Schema check: each row is (column name, data type).
         cand_cols = {row[0]: row[1] for row in cand["data"]}
