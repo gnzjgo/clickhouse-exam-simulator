@@ -210,7 +210,7 @@
       {
         "ol": [
           "Create a table exam.product_stats with product (String), customers (AggregateFunction(uniq, UInt32)) and revenue (AggregateFunction(sum, Float64)), using AggregatingMergeTree ordered by product",
-          "Create a materialized view named exam.product_stats_mv that writes to exam.product_stats and stores uniqState of customer_id and sumState of amount per product",
+          "Create a materialized view named exam.product_stats_mv that reads from exam.orders, writes to exam.product_stats and stores uniqState of customer_id and sumState of amount per product",
           "Fill the table with the existing data, using the same logic"
         ]
       },

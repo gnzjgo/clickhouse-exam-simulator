@@ -210,7 +210,7 @@
       {
         "ol": [
           "Create a table exam.treatment_stats with treatment (String), patients (AggregateFunction(uniq, UInt32)) and revenue (AggregateFunction(sum, Float64)), using AggregatingMergeTree ordered by treatment",
-          "Create a materialized view named exam.treatment_stats_mv that writes to exam.treatment_stats and stores uniqState of patient_id and sumState of cost per treatment",
+          "Create a materialized view named exam.treatment_stats_mv that reads from exam.visits, writes to exam.treatment_stats and stores uniqState of patient_id and sumState of cost per treatment",
           "Fill the table with the existing data, using the same logic"
         ]
       },

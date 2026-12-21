@@ -210,7 +210,7 @@
       {
         "ol": [
           "Create a table exam.service_stats with service (String), depots (AggregateFunction(uniq, UInt32)) and revenue (AggregateFunction(sum, Float64)), using AggregatingMergeTree ordered by service",
-          "Create a materialized view named exam.service_stats_mv that writes to exam.service_stats and stores uniqState of depot_id and sumState of fee per service",
+          "Create a materialized view named exam.service_stats_mv that reads from exam.deliveries, writes to exam.service_stats and stores uniqState of depot_id and sumState of fee per service",
           "Fill the table with the existing data, using the same logic"
         ]
       },
