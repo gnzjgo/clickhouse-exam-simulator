@@ -331,7 +331,8 @@ async function submitLine() {
   const continuing = buffer.length > 0;
   line((continuing ? "    :-] " : "taskserver :) ") + text);
   buffer.push(text);
-  if (!/;\s*$/.test(buffer.join("\n").trim())) {
+  const isHelp = !continuing && /^\s*(help|\\h|\\\?|\?)(\s|;|$)/i.test(text);
+  if (!isHelp && !/;\s*$/.test(buffer.join("\n").trim())) {
     promptEl.textContent = "    :-] ";
     return;
   }
@@ -353,7 +354,7 @@ async function submitLine() {
   loadCompletions();
   for (const out of res.outputs) {
     if (out.text) block(out.text);
-    line(out.summary, "meta");
+    if (out.summary) line(out.summary, "meta");
   }
   logEl.scrollTop = logEl.scrollHeight;
 }

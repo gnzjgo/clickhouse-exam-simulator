@@ -36,6 +36,13 @@ Open http://localhost:8000.
 - Tab completes database, table, column and function names, and SQL keywords. One match completes in full. Several matches complete the shared part, or list the options when nothing is shared.
 - "Save & Proceed" saves the last query you ran for that question to `answers/taskN.sql` and moves on.
 
+## Help
+Type these in the terminal (no semicolon needed):
+- `help` lists the topics. `help mergetree`, `help join`, `help window`, `help alter`, `help ttl` and others show a syntax reference. `help topics` lists them all.
+- `help <name>` looks up a function, table engine or setting on the ClickHouse server, for example `help sumIf`, `help dateDiff`, `help Memory` or `help max_threads`.
+- `SHOW CREATE TABLE exam.orders;` prints the table definition with line breaks. `SHOW CREATE VIEW`, `DATABASE` and `DICTIONARY` work the same way.
+Help lookups are never saved as your answer.
+
 ## Datasets and retakes
 
 Each attempt uses one of the datasets in `bank/` (currently `shop`, `clinic` and `logistics`). Each one has its own tables and a bank of 19 questions. Each attempt draws 12 of them in random order, the same as the real exam, and the data is generated again on every reset.

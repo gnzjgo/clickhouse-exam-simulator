@@ -25,6 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import help_topics  # noqa: E402
 BANK = HERE / "bank"
 DOMAINS = sorted(p.name for p in BANK.iterdir() if (p / "questions.json").exists())
 
@@ -134,6 +136,12 @@ def split_statements(text: str) -> list[str]:
 RESULT_KEYWORDS = re.compile(r"\s*\(*\s*(SELECT|WITH|SHOW|DESCRIBE|DESC|EXPLAIN|VALUES)\b", re.I)
 
 
+# clickhouse-client style help: "help", "help mergetree", "\\h sumIf", "? join"
+HELP_RE = re.compile(r"^\s*(?:help|\\h|\\\?|\?)(?:\s+(?P<topic>.*?))?\s*;?\s*$", re.I | re.S)
+# SHOW CREATE prints with real line breaks, as clickhouse-client does, not as one escaped line.
+RAW_TEXT_RE = re.compile(r"\s*SHOW\s+CREATE\b", re.I)
+def is_help(statement: str) -> bool:
+    return bool(HELP_RE.match(code_of(statement)))
 def returns_rows(statement: str) -> bool:
     return bool(RESULT_KEYWORDS.match(code_of(statement)))
 
@@ -244,6 +252,15 @@ def execute(sql: str, domain: str | None = None) -> dict:
     outputs = []
     for statement in split_statements(sql):
         started = time.perf_counter()
+        helped = HELP_RE.match(code_of(statement))
+        if helped:
+            outputs.append({"text": help_topics.help_text(helped["topic"] or "", backend().run), "summary": ""})
+            continue
+        if RAW_TEXT_RE.match(code_of(statement)):
+            text = backend().run(statement, "TSVRaw")
+            elapsed = time.perf_counter() - started
+            outputs.append({"text": text.rstrip("\n"), "summary": f"Elapsed: {elapsed:.3f} sec."})
+            continue
         infile = INFILE_RE.match(statement.strip().rstrip(";"))
         if infile:
             insert_from_file(domain or "shop", infile["table"], infile["file"], infile["fmt"])
@@ -534,8 +551,9 @@ class Handler(BaseHTTPRequestHandler):
                 question = str(body.get("question", state["current"] + 1))
                 if not code_of(sql):
                     return self._json(200, {"ok": True, "outputs": []})
-                state["last_sql"][question] = sql
-                save_state(state)
+                if not all(is_help(st) for st in split_statements(sql)):
+                    state["last_sql"][question] = sql   # help lookups never replace the saved answer
+                    save_state(state)
                 try:
                     return self._json(200, execute(sql, state["domain"]))
                 except ConnError:
