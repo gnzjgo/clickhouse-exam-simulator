@@ -191,7 +191,7 @@
       {
         "ol": [
           "Create a table exam.big_orders with order_id (UInt64) and amount (Float64), using MergeTree ordered by order_id",
-          "Create a materialized view named exam.big_orders_mv that writes to exam.big_orders. It keeps orders with amount above {big_amount}",
+          "Create a materialized view named exam.big_orders_mv that reads from exam.orders and writes to exam.big_orders. It keeps orders with amount above {big_amount}",
           "Fill the table with the existing rows, using the same filter"
         ]
       },
@@ -287,7 +287,7 @@
       {
         "ol": [
           "Create a table exam.daily_revenue with day (Date), country (String) and revenue (Float64), using SummingMergeTree ordered by day and country",
-          "Create a materialized view named exam.daily_revenue_mv that writes to exam.daily_revenue. It sums amount per order_date and country, excluding cancelled orders",
+          "Create a materialized view named exam.daily_revenue_mv that reads from exam.orders and writes to exam.daily_revenue. It sums amount per order_date and country, excluding cancelled orders",
           "Fill the table with the existing data, using the same logic as the view"
         ]
       },
