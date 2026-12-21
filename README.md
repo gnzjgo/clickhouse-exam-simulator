@@ -49,7 +49,8 @@ Each attempt uses one of the datasets in `bank/` (currently `shop`, `clinic` and
 
 Every question is independent. It only uses the tables that the setup provides, and it never needs a database, table, view or index created by another question. A question that changes a shared table works on its own copy instead.
 
-- "Reset practice data" starts a new attempt on a different dataset from the last one.
+- "Reset current exam" (bottom right) restarts the attempt you are on: the same dataset and questions in the same order, with the tables rebuilt, the clock restarted and saved answers deleted.
+- "New practice exam" starts a new attempt on a different dataset from the last one.
 - To keep one dataset, start with `EXAM_DOMAIN=clinic python3 server.py` (use `shop` or `logistics` for the others).
 
 ## Practice mode

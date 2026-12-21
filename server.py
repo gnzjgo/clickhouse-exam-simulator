@@ -133,7 +133,7 @@ def split_statements(text: str) -> list[str]:
     return statements
 
 
-RESULT_KEYWORDS = re.compile(r"\s*\(*\s*(SELECT|WITH|SHOW|DESCRIBE|DESC|EXPLAIN|VALUES)\b", re.I)
+RESULT_KEYWORDS = re.compile(r"\s*\(*\s*(SELECT|WITH|SHOW|DESCRIBE|DESC|EXPLAIN|EXISTS|VALUES)\b", re.I)
 
 
 # clickhouse-client style help: "help", "help mergetree", "\\h sumIf", "? join"
@@ -593,6 +593,18 @@ class Handler(BaseHTTPRequestHandler):
                 state["saved"][question] = dt.datetime.now().strftime("%H:%M:%S")
                 save_state(state)
                 return self._json(200, {"ok": True, "file": str(path.relative_to(HERE)), "at": state["saved"][question]})
+            if self.path == "/api/restart":
+                # Same dataset, parameters and question order: rebuild the tables, restart the clock, clear answers.
+                try:
+                    reset_environment(state["domain"], state["params"])
+                except ConnError:
+                    return self._json(503, {"ok": False, "error": "ClickHouse is not reachable on localhost:8123."})
+                except ChError as e:
+                    return self._json(500, {"ok": False, "error": str(e)})
+                clear_answers()
+                state.update({"started": None, "current": 0, "last_sql": {}, "saved": {}})
+                save_state(state)
+                return self._json(200, {"ok": True})
             if self.path == "/api/reset":
                 try:
                     domain = pick_domain(avoid=state.get("domain"))

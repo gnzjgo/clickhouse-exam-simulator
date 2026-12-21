@@ -112,7 +112,7 @@
   }
   footer .status.error { color: var(--err); }
   footer .status.ok { color: var(--pass); }
-  footer a { color: var(--muted); cursor: pointer; text-decoration: underline; }
+  footer a { color: var(--muted); cursor: pointer; text-decoration: underline; margin-left: 16px; }
 
   @media (max-width: 860px) {
     main { flex-direction: column; }
@@ -155,7 +155,8 @@
 <footer>
   <span class="status" id="status">Type SQL and end it with a semicolon. Enter runs it.</span>
   <span class="spacer" style="flex:1"></span>
-  <a id="reset">Reset practice data</a>
+  <a id="restart">Reset current exam</a>
+  <a id="reset">New practice exam</a>
 </footer>
 
 <script>
@@ -424,6 +425,12 @@ $("#save").onclick = async () => {
   }
 };
 
+$("#restart").onclick = async () => {
+  if (!window.confirm("Restart this exam? The same questions are kept, but the tables are rebuilt, the clock restarts and saved answers are deleted.")) return;
+  const res = await api("/api/restart", {});
+  if (!res.ok) return setStatus(res.error, "error");
+  location.reload();
+};
 $("#reset").onclick = async () => {
   if (!window.confirm("Reset the practice tables and restart the clock? Saved answers are deleted.")) return;
   const res = await api("/api/reset", {});
