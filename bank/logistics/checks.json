@@ -56,7 +56,7 @@
   "10": [
     {
       "final": true,
-      "sql": "SELECT quantile({quantile})(fee) AS p90, uniqExact(depot_id) AS depots, min(fee), max(fee), round(avg(fee), 2) FROM exam.deliveries"
+      "sql": "SELECT quantile({quantile})(fee), uniqExact(depot_id), min(fee), max(fee), round(avg(fee), 2) FROM exam.deliveries"
     }
   ],
   "11": [
